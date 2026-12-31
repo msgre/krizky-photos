@@ -1,8 +1,13 @@
 """Google Drive photo metadata fetching for krizky-photos."""
 
 import json
+import logging
 import re
 from pathlib import Path
+
+_log = logging.getLogger(__name__)
+
+_FOLDER_MIME = "application/vnd.google-apps.folder"
 
 
 class PhotosFetchError(Exception):
@@ -85,13 +90,14 @@ def fetch_gdrive_metadata(config: dict, config_dir: Path) -> list[dict]:
     service = _build("drive", "v3", credentials=creds)
 
     results: list[dict] = []
+    skipped: list[str] = []
     page_token = None
     while True:
         response = (
             service.files()
             .list(
                 q=f"'{folder_id}' in parents and trashed = false",
-                fields="nextPageToken, files(id, name, modifiedTime)",
+                fields="nextPageToken, files(id, name, modifiedTime, mimeType)",
                 pageToken=page_token,
                 supportsAllDrives=True,
                 includeItemsFromAllDrives=True,
@@ -103,6 +109,8 @@ def fetch_gdrive_metadata(config: dict, config_dir: Path) -> list[dict]:
         for f in response.get("files", []):
             row_number = _parse_row_number(f["name"])
             if row_number is None:
+                if f.get("mimeType") != _FOLDER_MIME:
+                    skipped.append(f["name"])
                 continue
             results.append(
                 {
@@ -116,6 +124,14 @@ def fetch_gdrive_metadata(config: dict, config_dir: Path) -> list[dict]:
         page_token = response.get("nextPageToken")
         if not page_token:
             break
+
+    if skipped:
+        _log.warning(
+            "Skipped %d files not named like 007.jpg or 007-1.jpg: %s%s",
+            len(skipped),
+            ", ".join(skipped[:5]),
+            ", …" if len(skipped) > 5 else "",
+        )
 
     sources_output = (config_dir / config["sources"]["output"]).resolve()
     out_path = sources_output / "photos" / "gdrive_metadata.json"

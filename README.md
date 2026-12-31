@@ -82,14 +82,16 @@ krizky build photos [--force] [--dry-run]
 
 ## Konvence pojmenování fotek
 
-Fotky na Google Drive musí být pojmenovány podle čísla řádku: `007.jpg` (hlavní fotka pro řádek 7), `007-1.jpg`, `007-2.jpg` (další fotky ke stejnému řádku). Soubory, které tomuto vzoru neodpovídají, plugin ignoruje.
+Fotky na Google Drive musí být pojmenovány podle čísla řádku: `007.jpg` (hlavní fotka pro řádek 7), `007-1.jpg`, `007-2.jpg` (další fotky ke stejnému řádku). V číslech dalších fotek mohou být mezery, řadí se podle čísla. Soubory, které tomuto vzoru neodpovídají, plugin přeskočí a `krizky fetch photos` vypíše jejich počet a prvních pět jmen.
+
+Číslo řádku je klíč, který spojuje fotku se záznamem. Plugin ho sám nevytváří, musí být v některém sloupci tabulky, například `id_radku` naplněný v transform skriptu. Když se číslo řádku změní, dostane záznam cizí fotky.
 
 ## Šablony
 
 Po instalaci pluginu je ve všech Jinja2 šablonách dostupná funkce `photos()`:
 
 ```jinja2
-{% set imgs = photos(record.row_number) %}
+{% set imgs = photos(record.id_radku) %}   {# sloupec s číslem řádku, jméno je na vás #}
 
 {% if imgs.has_photos %}
   {% from "_picture.html" import picture %}
@@ -102,11 +104,13 @@ Po instalaci pluginu je ve všech Jinja2 šablonách dostupná funkce `photos()`
 {% endfor %}
 ```
 
-### Návratová hodnota `photos(row_number)`
+### Návratová hodnota `photos(klic)`
+
+Číslo, i zapsané jako text, se doplní nulami na tři místa (`7` → `007`). Jiný klíč se hledá tak, jak je: `photos("hrad-bouzov")` vrátí fotku `hrad-bouzov` a další `hrad-bouzov-1`, `hrad-bouzov-2`. Musí být pod tímto jménem v `cf_metadata.json`, příkaz `krizky fetch photos` zatím umí jen čísla. Prázdný klíč nebo klíč bez fotek vrátí `has_photos = False`, neexistující sloupec skončí chybou.
 
 ```
 imgs.has_photos    → bool
-imgs.count         → int (celkový počet fotek pro tento řádek)
+imgs.count         → int (celkový počet fotek pro tento klíč)
 imgs.primary       → photo dict nebo None  (007)
 imgs.additional    → list photo dictů (007-1, 007-2, …)
 imgs.all           → [primary] + additional
