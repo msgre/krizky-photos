@@ -106,7 +106,7 @@ Po instalaci pluginu je ve všech Jinja2 šablonách dostupná funkce `photos()`
 
 ### Návratová hodnota `photos(klic)`
 
-Číslo, i zapsané jako text, se doplní nulami na tři místa (`7` → `007`). Jiný klíč se hledá tak, jak je: `photos("hrad-bouzov")` vrátí fotku `hrad-bouzov` a další `hrad-bouzov-1`, `hrad-bouzov-2`. Musí být pod tímto jménem v `cf_metadata.json`, příkaz `krizky fetch photos` zatím umí jen čísla. Prázdný klíč nebo klíč bez fotek vrátí `has_photos = False`, neexistující sloupec skončí chybou.
+Číslo, i zapsané jako text, se doplní nulami na tři místa (`7` → `007`). Jiný klíč se hledá tak, jak je: `photos("hrad-bouzov")` vrátí fotku `hrad-bouzov` a další `hrad-bouzov-1`, `hrad-bouzov-2`. Textový klíč končící pomlčkou a číslem je dvojznačný: `kaple` dostane i fotku `kaple-2`, i když patří jinému záznamu s tímto klíčem. Fotky musí být pod tímto jménem v `cf_metadata.json`, příkaz `krizky fetch photos` zatím umí jen čísla. Prázdný klíč nebo klíč bez fotek vrátí `has_photos = False`, neexistující sloupec skončí chybou.
 
 ```
 imgs.has_photos    → bool
