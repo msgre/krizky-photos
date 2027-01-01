@@ -13,6 +13,8 @@ from pathlib import Path
 
 import click
 
+from krizky_photos.fetch import _parse_row_number
+
 _log = logging.getLogger(__name__)
 
 
@@ -49,6 +51,15 @@ def _normalize_base_name(title: str, row_number: int) -> str:
     return f"{row_number:03d}"
 
 
+def _is_from_drive(base_name: str) -> bool:
+    """Return True if 'krizky fetch photos' can create *base_name* ('007', '007-2').
+
+    Other names were written to cf_metadata.json by hand.
+    """
+    row_number = _parse_row_number(base_name)
+    return row_number is not None and _normalize_base_name(base_name, row_number) == base_name
+
+
 def compare_photos(
     gdrive_meta: list[dict],
     cf_meta: dict,
@@ -62,6 +73,8 @@ def compare_photos(
             "to_process": [gdrive_entry, ...],   # new / changed / missing variants
             "to_delete":  [base_name, ...],      # in CF but no longer on Drive
         }
+
+    Photos written to the CF metadata by hand are never deleted.
     """
     expected_sizes = {s["name"] for s in photos_cfg.get("sizes", [])}
 
@@ -88,9 +101,49 @@ def compare_photos(
         if not expected_sizes.issubset(cf_sizes):
             to_process.append(entry)
 
-    to_delete: list[str] = [b for b in cf_meta if b not in gdrive_index]
+    to_delete: list[str] = [b for b in cf_meta if b not in gdrive_index and _is_from_drive(b)]
 
     return {"to_process": to_process, "to_delete": to_delete}
+
+
+def deletion_limit(total: int) -> int:
+    """Return how many of *total* photos may be deleted without a confirmation.
+
+    A tenth of them, but always at least 5 and never more than 20. More photos
+    missing at once mean an incomplete list from Google Drive rather than a cleanup.
+    """
+    return min(max(total // 10, 5), 20)
+
+
+def find_deletion_problem(
+    gdrive_meta: list[dict],
+    cf_meta: dict,
+    to_delete: list[str],
+    confirm_delete: int | None = None,
+) -> str | None:
+    """Return why the photos must not be deleted, or None if they may be.
+
+    Photos written to *cf_meta* by hand do not count, they are never deleted.
+    """
+    total = sum(map(_is_from_drive, cf_meta))
+    if not total:
+        return None
+    if not gdrive_meta:
+        return (
+            f"The list of photos from Google Drive is empty or missing, but {total} photos "
+            "from it are on R2. Nothing was uploaded or deleted. Check that the service account can read "
+            "the Drive folder and run 'krizky fetch photos' again."
+        )
+    count = len(to_delete)
+    if count <= deletion_limit(total) or count == confirm_delete:
+        return None
+    sample = ", ".join(to_delete[:5]) + (", …" if count > 5 else "")
+    return (
+        f"{count} of {total} photos would be deleted from R2 because they are not in the "
+        f"list from Google Drive: {sample}. Nothing was uploaded or deleted. The list may be "
+        "incomplete: check the Drive folder and run 'krizky fetch photos' again. To really delete "
+        f"them, run 'krizky build photos --confirm-delete {count}'."
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -327,6 +380,7 @@ def build_photos(
     config_dir: Path,
     force: bool = False,
     dry_run: bool = False,
+    confirm_delete: int | None = None,
 ) -> None:
     """Process and upload changed photos to Cloudflare R2.
 
@@ -338,9 +392,12 @@ def build_photos(
         config_dir: Directory of the config file.
         force: Reprocess all photos regardless of change detection.
         dry_run: Log what would happen without downloading, processing, or uploading.
+        confirm_delete: Exact number of photos to delete when it is over
+            :func:`deletion_limit`.
 
     Raises:
-        PhotoError: If required optional dependencies are missing or processing fails.
+        PhotoError: If required optional dependencies are missing, processing fails
+            or suspiciously many photos would be deleted.
     """
     photos_cfg = config.get("sources", {}).get("photos")
     if not photos_cfg:
@@ -365,10 +422,14 @@ def build_photos(
     else:
         changes = compare_photos(gdrive_meta, cf_meta, photos_cfg)
 
+    problem = find_deletion_problem(gdrive_meta, cf_meta, changes["to_delete"], confirm_delete)
+    if problem and not dry_run:
+        raise PhotoError(problem)
+
     n_process = len(changes["to_process"])
     n_delete = len(changes["to_delete"])
 
-    if not n_process and not n_delete:
+    if not n_process and not n_delete and not problem:
         click.echo("Žádné změny fotek.")
         return
 
@@ -412,6 +473,9 @@ def build_photos(
                 except Exception as exc:
                     click.echo(click.style(f"  CHYBA mazání {base}: {exc}", fg="red"))
                     _log.error("Failed to delete %s: %s", base, exc)
+
+    if problem:
+        click.echo(click.style(f"WARNING: The real run would stop here. {problem}", fg="yellow"))
 
     if not dry_run:
         photos_dir.mkdir(parents=True, exist_ok=True)

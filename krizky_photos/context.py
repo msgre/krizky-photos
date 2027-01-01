@@ -1,18 +1,41 @@
 """Photo context for Jinja2 templates.
 
 Reads CF metadata + focal points JSON files (committed in repo) and exposes
-a callable ``PhotoContext`` that templates use as ``photos(row_number)``.
+a callable ``PhotoContext`` that templates use as ``photos(key)``.
 
 No external dependencies — works purely from the committed JSON metadata.
 """
 
+import re
+
+from jinja2 import Undefined
+
+_ADDITIONAL = re.compile(r"(.+)-(\d+)")
+
+
+def _base_name(key: object) -> str:
+    """Return the base name of the primary photo for *key*.
+
+    Numbers, also as text, are padded to three digits: 7 → "007". Anything else
+    is used as it is: "hrad-bouzov".
+
+    Raises:
+        jinja2.UndefinedError: If the template passed a column that does not exist.
+    """
+    if isinstance(key, Undefined):
+        int(key)  # raises UndefinedError that names the column
+    if isinstance(key, float) and key.is_integer():
+        key = int(key)
+    text = "" if key is None else str(key).strip()
+    return f"{int(text):03d}" if text.isascii() and text.isdigit() else text
+
 
 class PhotoContext:
-    """Callable that returns photo data for a given row number.
+    """Callable that returns photo data for a given key.
 
     Exposed in Jinja2 templates as ``photos``:
 
-        {% set imgs = photos(record.row_number) %}
+        {% set imgs = photos(record.id_radku) %}
         {% if imgs.has_photos %}
           {% from "_picture.html" import picture %}
           {{ picture(imgs.primary, sizes="330px", alt=record.nazev, size="thumb") }}
@@ -38,13 +61,24 @@ class PhotoContext:
         self._source_formats = [f for f in formats if f["format"] != "jpg"]
         self._sizes = sizes
 
+        # {"007": ["007-1", "007-3"]}, sorted by number; the numbers may have gaps.
+        numbered: dict[str, list[tuple[int, str]]] = {}
+        for name in cf_meta:
+            if m := _ADDITIONAL.fullmatch(name):
+                numbered.setdefault(m.group(1), []).append((int(m.group(2)), name))
+        self._additional = {
+            base: [name for _, name in sorted(names)] for base, names in numbered.items()
+        }
+
     @property
     def focal_points(self) -> dict:
         """Normalized focal_points dict, exposed for injection into the page."""
         return self._focal_points
 
-    def __call__(self, row_number) -> dict:
-        """Return photo data dict for *row_number*.
+    def __call__(self, key) -> dict:
+        """Return photo data dict for *key*, usually a row number.
+
+        A key without photos, None included, gives ``has_photos`` False.
 
         Structure::
 
@@ -56,19 +90,10 @@ class PhotoContext:
                 "has_photos": bool,
             }
         """
-        primary_base = f"{int(row_number):03d}"
-        primary = self._build_photo_dict(primary_base)
-
-        additional: list[dict] = []
-        idx = 1
-        while True:
-            base = f"{row_number:03d}-{idx}"
-            if base not in self._cf_meta:
-                break
-            photo = self._build_photo_dict(base)
-            if photo:
-                additional.append(photo)
-            idx += 1
+        base = _base_name(key)
+        primary = self._build_photo_dict(base)
+        photos = [self._build_photo_dict(name) for name in self._additional.get(base, [])]
+        additional = [photo for photo in photos if photo]
 
         all_photos = ([primary] if primary else []) + additional
         return {

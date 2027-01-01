@@ -12,6 +12,14 @@ from krizky_photos.focal import load_focal_points
 _log = logging.getLogger(__name__)
 
 
+_confirm_delete_option = click.option(
+    "--confirm-delete",
+    type=int,
+    metavar="COUNT",
+    help="Allow deleting exactly COUNT photos from R2 when it is suspiciously many.",
+)
+
+
 class PhotosPlugin:
     """Adds photo support to krizky.
 
@@ -123,8 +131,11 @@ class PhotosPlugin:
             default=False,
             help="Show what would happen without downloading or uploading.",
         )
+        @_confirm_delete_option
         @click.pass_context
-        def _build_photos(ctx: click.Context, force: bool, dry_run: bool) -> None:
+        def _build_photos(
+            ctx: click.Context, force: bool, dry_run: bool, confirm_delete: int | None
+        ) -> None:
             """Process changed photos and upload variants to Cloudflare R2."""
             config_path: str = ctx.obj["config"]
             try:
@@ -138,7 +149,11 @@ class PhotosPlugin:
             try:
                 click.echo("Building photos...")
                 build_photos(
-                    config, config_dir=Path(config_path).parent, force=force, dry_run=dry_run
+                    config,
+                    config_dir=Path(config_path).parent,
+                    force=force,
+                    dry_run=dry_run,
+                    confirm_delete=confirm_delete,
                 )
                 click.echo(click.style("OK: Photos processed successfully.", fg="green"))
             except PhotoError as exc:
@@ -163,10 +178,15 @@ class PhotosPlugin:
             @build_group.command("photos")
             @click.option("--force", is_flag=True, default=False)
             @click.option("--dry-run", is_flag=True, default=False)
+            @_confirm_delete_option
             @click.pass_context
-            def _build_photos_sub(ctx: click.Context, force: bool, dry_run: bool) -> None:
+            def _build_photos_sub(
+                ctx: click.Context, force: bool, dry_run: bool, confirm_delete: int | None
+            ) -> None:
                 """Process changed photos and upload to Cloudflare R2."""
-                ctx.invoke(_build_photos, force=force, dry_run=dry_run)
+                ctx.invoke(
+                    _build_photos, force=force, dry_run=dry_run, confirm_delete=confirm_delete
+                )
 
 
 plugin = PhotosPlugin()

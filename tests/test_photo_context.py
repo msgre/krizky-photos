@@ -1,5 +1,8 @@
 """Tests for krizky.photo_context — PhotoContext."""
 
+import pytest
+from jinja2 import Environment, UndefinedError
+
 from krizky_photos.context import PhotoContext
 
 # ---------------------------------------------------------------------------
@@ -69,14 +72,42 @@ def test_primary_and_additional():
     assert result["all"][2]["base_name"] == "007-2"
 
 
-def test_additional_stops_at_gap():
-    """Pokud chybí 007-1, nehledá dál (007-2 se ignoruje)."""
-    cf = {
-        "007": {"big": {"w": 1600, "h": 1200}},
-        "007-2": {"big": {"w": 800, "h": 600}},  # 007-1 chybí → stop
-    }
-    result = _ctx(cf)(7)
-    assert result["count"] == 1
+def test_additional_with_gaps_sorted_by_number():
+    dims = {"big": {"w": 1600, "h": 1200}}
+    names = ["007", "007-10", "007-3", "007-1", "070-2", "hrad", "hrad-2"]
+    result = _ctx(dict.fromkeys(names, dims))(7)
+    assert [p["base_name"] for p in result["all"]] == ["007", "007-1", "007-3", "007-10"]
+    assert result["count"] == 4
+
+
+@pytest.mark.parametrize(
+    ("key", "expected"),
+    [
+        (7, ["007", "007-1"]),
+        ("7", ["007", "007-1"]),
+        ("007", ["007", "007-1"]),
+        (7.0, ["007", "007-1"]),
+        (1234, ["1234"]),
+        ("hrad-bouzov", ["hrad-bouzov", "hrad-bouzov-2"]),
+        ("80-01", ["80-01", "80-01-1"]),
+        ("neznamy", []),
+        ("", []),
+        (None, []),
+    ],
+)
+def test_key_types(key, expected):
+    dims = {"big": {"w": 1600, "h": 1200}}
+    names = ["007", "007-1", "1234", "hrad-bouzov", "hrad-bouzov-2", "80-01", "80-01-1"]
+    result = _ctx(dict.fromkeys(names, dims))(key)
+    assert [p["base_name"] for p in result["all"]] == expected
+    assert result["has_photos"] is bool(expected)
+
+
+def test_missing_column_is_an_error():
+    """A typo in the column name must not look like a record without photos."""
+    template = Environment().from_string("{{ photos(record.id_radky) }}")
+    with pytest.raises(UndefinedError, match="id_radky"):
+        template.render(record={"id_radku": 7}, photos=_ctx({}))
 
 
 # ---------------------------------------------------------------------------
