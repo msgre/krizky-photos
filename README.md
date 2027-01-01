@@ -93,9 +93,25 @@ Fotku, která zmizela z Google Drive, smaže `krizky build photos` i z R2. Neúp
 
   Když se počet mezitím změní, příkaz se zastaví znovu.
 
+Do počtů patří jen fotky z Drive, [ručně přidané](#ručně-přidané-fotky) se nemažou nikdy.
+
 `--dry-run` vypíše, co by se dělo, a na konci upozorní, že by se ostrý běh zastavil.
 
 `krizky fetch photos` nepřepíše seznam s fotkami prázdným. Když Google vrátí prázdný nebo neúplný seznam, skončí chybou a dosavadní `gdrive_metadata.json` nechá.
+
+### Ručně přidané fotky
+
+Fotku s jiným jménem než číslem, například `hrad-bouzov`, nahrajte na R2 sami ve všech velikostech a formátech z konfigurace (`hrad-bouzov_thumb.jpg`, `hrad-bouzov_thumb.webp`, …) a rozměry zapište do `cf_metadata.json`:
+
+```json
+{
+  "hrad-bouzov": {"thumb": {"w": 330, "h": 220}, "medium": {"w": 960, "h": 640}}
+}
+```
+
+`krizky build photos` takovou fotku nezmění ani nesmaže, na R2 i v metadatech zůstane. Platí to jen pro jména, která nemůžou vzniknout z Drive. Fotku zapsanou ručně jako `007` nebo `007-1` považuje za fotku z Drive, a když tam není, smaže ji.
+
+Web, který má jen ručně přidané fotky, může mít seznam z Drive prázdný. Není co smazat, příkaz proto neskončí chybou.
 
 ## Konvence pojmenování fotek
 
@@ -123,7 +139,7 @@ Po instalaci pluginu je ve všech Jinja2 šablonách dostupná funkce `photos()`
 
 ### Návratová hodnota `photos(klic)`
 
-Číslo, i zapsané jako text, se doplní nulami na tři místa (`7` → `007`). Jiný klíč se hledá tak, jak je: `photos("hrad-bouzov")` vrátí fotku `hrad-bouzov` a další `hrad-bouzov-1`, `hrad-bouzov-2`. Textový klíč končící pomlčkou a číslem je dvojznačný: `kaple` dostane i fotku `kaple-2`, i když patří jinému záznamu s tímto klíčem. Fotky musí být pod tímto jménem v `cf_metadata.json`, příkaz `krizky fetch photos` zatím umí jen čísla. Prázdný klíč nebo klíč bez fotek vrátí `has_photos = False`, neexistující sloupec skončí chybou.
+Číslo, i zapsané jako text, se doplní nulami na tři místa (`7` → `007`). Jiný klíč se hledá tak, jak je: `photos("hrad-bouzov")` vrátí fotku `hrad-bouzov` a další `hrad-bouzov-1`, `hrad-bouzov-2`. Textový klíč končící pomlčkou a číslem je dvojznačný: `kaple` dostane i fotku `kaple-2`, i když patří jinému záznamu s tímto klíčem. Fotky musí být pod tímto jménem v `cf_metadata.json`, příkaz `krizky fetch photos` zatím umí jen čísla. Jak je tam zapsat, je v části [Ručně přidané fotky](#ručně-přidané-fotky). Prázdný klíč nebo klíč bez fotek vrátí `has_photos = False`, neexistující sloupec skončí chybou.
 
 ```
 imgs.has_photos    → bool

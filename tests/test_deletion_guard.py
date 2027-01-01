@@ -9,6 +9,7 @@ import pytest
 from click.testing import CliRunner
 
 from krizky_photos.build import PhotoError, build_photos, deletion_limit
+from krizky_photos.context import PhotoContext
 from krizky_photos.plugin import PhotosPlugin
 
 CONFIG = {
@@ -107,6 +108,60 @@ def test_confirmation_must_match_the_count(tmp_path):
     assert project.deleted == 0
     project.build(confirm_delete=40)
     assert project.deleted == 40
+
+
+def _add_by_hand(project: Project, *names: str) -> dict:
+    """Add photos that did not come from Drive and return their metadata."""
+    by_hand = {name: {"thumb": {"w": 330, "h": 220}} for name in names}
+    project.cf_path.write_text(json.dumps({**json.loads(project.cf_path.read_text()), **by_hand}))
+    return by_hand
+
+
+def test_photos_added_by_hand_stay(tmp_path):
+    project = Project(tmp_path, on_r2=10, on_drive=8, new=1)
+    names = ["hrad-bouzov", "hrad-bouzov-1", "kaple-2", "7", "0007", "rok-1950", "007a", "1-2-3"]
+    by_hand = _add_by_hand(project, *names)
+    project.build()
+
+    keys = [
+        key["Key"]
+        for call in project.r2.delete_objects.call_args_list
+        for key in call.kwargs["Delete"]["Objects"]
+    ]
+    assert keys == ["009_thumb.jpg", "010_thumb.jpg"]
+    saved = json.loads(project.cf_path.read_text())
+    assert {name: saved[name] for name in names} == by_hand
+    assert "5000" in saved
+
+    photos = PhotoContext(saved, {}, "https://cdn", [{"format": "jpg"}], [{"name": "thumb"}])
+    shown = photos("hrad-bouzov")
+    assert shown["count"] == 2
+    assert shown["primary"]["variants"]["thumb"] == {
+        "url": "https://cdn/hrad-bouzov_thumb.jpg",
+        "w": 330,
+        "h": 220,
+    }
+
+
+def test_photos_added_by_hand_do_not_raise_the_limit(tmp_path):
+    project = Project(tmp_path, on_r2=10, on_drive=4)
+    _add_by_hand(
+        project, *(f"hrad-{chr(97 + i)}" for i in range(26)), *(f"k{i}" for i in range(99))
+    )
+    with pytest.raises(PhotoError, match="6 of 10 photos"):
+        project.build()
+    assert project.r2.mock_calls == []
+
+
+@pytest.mark.parametrize("on_drive", [0, None])
+@pytest.mark.parametrize("options", [{}, {"force": True}, {"dry_run": True}])
+def test_empty_list_with_only_photos_added_by_hand(tmp_path, capsys, on_drive, options):
+    project = Project(tmp_path, on_r2=0, on_drive=on_drive)
+    by_hand = _add_by_hand(project, "hrad-bouzov")
+    project.build(**options)
+    assert "Žádné změny fotek." in capsys.readouterr().out
+    assert project.r2.mock_calls == []
+    assert json.loads(project.cf_path.read_text()) == by_hand
 
 
 def test_empty_r2_and_empty_drive_is_not_an_error(tmp_path, capsys):

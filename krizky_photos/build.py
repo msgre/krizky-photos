@@ -13,6 +13,8 @@ from pathlib import Path
 
 import click
 
+from krizky_photos.fetch import _parse_row_number
+
 _log = logging.getLogger(__name__)
 
 
@@ -49,6 +51,15 @@ def _normalize_base_name(title: str, row_number: int) -> str:
     return f"{row_number:03d}"
 
 
+def _is_from_drive(base_name: str) -> bool:
+    """Return True if 'krizky fetch photos' can create *base_name* ('007', '007-2').
+
+    Other names were written to cf_metadata.json by hand.
+    """
+    row_number = _parse_row_number(base_name)
+    return row_number is not None and _normalize_base_name(base_name, row_number) == base_name
+
+
 def compare_photos(
     gdrive_meta: list[dict],
     cf_meta: dict,
@@ -62,6 +73,8 @@ def compare_photos(
             "to_process": [gdrive_entry, ...],   # new / changed / missing variants
             "to_delete":  [base_name, ...],      # in CF but no longer on Drive
         }
+
+    Photos written to the CF metadata by hand are never deleted.
     """
     expected_sizes = {s["name"] for s in photos_cfg.get("sizes", [])}
 
@@ -88,7 +101,7 @@ def compare_photos(
         if not expected_sizes.issubset(cf_sizes):
             to_process.append(entry)
 
-    to_delete: list[str] = [b for b in cf_meta if b not in gdrive_index]
+    to_delete: list[str] = [b for b in cf_meta if b not in gdrive_index and _is_from_drive(b)]
 
     return {"to_process": to_process, "to_delete": to_delete}
 
@@ -108,21 +121,25 @@ def find_deletion_problem(
     to_delete: list[str],
     confirm_delete: int | None = None,
 ) -> str | None:
-    """Return why the photos must not be deleted, or None if they may be."""
-    if not cf_meta:
+    """Return why the photos must not be deleted, or None if they may be.
+
+    Photos written to *cf_meta* by hand do not count, they are never deleted.
+    """
+    total = sum(map(_is_from_drive, cf_meta))
+    if not total:
         return None
     if not gdrive_meta:
         return (
-            f"The list of photos from Google Drive is empty or missing, but {len(cf_meta)} photos "
-            "are on R2. Nothing was uploaded or deleted. Check that the service account can read "
+            f"The list of photos from Google Drive is empty or missing, but {total} photos "
+            "from it are on R2. Nothing was uploaded or deleted. Check that the service account can read "
             "the Drive folder and run 'krizky fetch photos' again."
         )
     count = len(to_delete)
-    if count <= deletion_limit(len(cf_meta)) or count == confirm_delete:
+    if count <= deletion_limit(total) or count == confirm_delete:
         return None
     sample = ", ".join(to_delete[:5]) + (", …" if count > 5 else "")
     return (
-        f"{count} of {len(cf_meta)} photos would be deleted from R2 because they are not in the "
+        f"{count} of {total} photos would be deleted from R2 because they are not in the "
         f"list from Google Drive: {sample}. Nothing was uploaded or deleted. The list may be "
         "incomplete: check the Drive folder and run 'krizky fetch photos' again. To really delete "
         f"them, run 'krizky build photos --confirm-delete {count}'."
