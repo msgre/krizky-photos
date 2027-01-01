@@ -75,10 +75,27 @@ Po instalaci krizky-photos se v krizky CLI objeví dva nové příkazy:
 krizky fetch photos
 
 # Zpracuje změněné fotky a nahraje je na Cloudflare R2
-krizky build photos [--force] [--dry-run]
+krizky build photos [--force] [--dry-run] [--confirm-delete POČET]
 ```
 
 `--force` zpracuje všechny fotky bez ohledu na detekci změn. `--dry-run` zobrazí co by se stalo, aniž by cokoliv stahovalo nebo nahrávalo.
+
+### Mazání fotek
+
+Fotku, která zmizela z Google Drive, smaže `krizky build photos` i z R2. Neúplný seznam z Drive by tak smazal i fotky, které smazat nechcete, proto má příkaz pojistky. Zastaví se ještě před první změnou na R2:
+
+- **Seznam z Drive je prázdný nebo chybí** a na R2 podle `cf_metadata.json` fotky jsou. Potvrdit to nejde. Zkontrolujte přístup service accountu ke složce a spusťte znovu `krizky fetch photos`.
+- **Mazalo by se podezřele mnoho fotek.** Bez potvrzení smaže nejvýš desetinu fotek, vždy ale smí smazat 5 a nikdy víc než 20. Chyba vypíše počet a několik jmen. Je-li smazání záměr, potvrďte přesný počet:
+
+  ```bash
+  krizky build photos --confirm-delete 42
+  ```
+
+  Když se počet mezitím změní, příkaz se zastaví znovu.
+
+`--dry-run` vypíše, co by se dělo, a na konci upozorní, že by se ostrý běh zastavil.
+
+`krizky fetch photos` nepřepíše seznam s fotkami prázdným. Když Google vrátí prázdný nebo neúplný seznam, skončí chybou a dosavadní `gdrive_metadata.json` nechá.
 
 ## Konvence pojmenování fotek
 

@@ -25,7 +25,7 @@ def _resolve_gdrive_credentials(account_key: str, config_dir: Path, scopes: list
     """Return Google Drive credentials from a JSON key string or a file path.
 
     Raises:
-        ValueError: If account_key looks like JSON but fails to parse.
+        ValueError: If account_key is not a valid key or its file cannot be read.
     """
     from google.oauth2.service_account import Credentials
 
@@ -42,11 +42,50 @@ def _resolve_gdrive_credentials(account_key: str, config_dir: Path, scopes: list
         key_path = Path(account_key)
         if not key_path.is_absolute():
             key_path = (config_dir / account_key).resolve()
-        return Credentials.from_service_account_file(str(key_path), scopes=scopes)
+        try:
+            return Credentials.from_service_account_file(str(key_path), scopes=scopes)
+        except OSError as exc:
+            # Anything else may be the key itself, which must not get into a log.
+            shown = key_path if key_path.suffix == ".json" else "value not shown, not a .json path"
+            raise ValueError(
+                "Cannot read the Google service account key set in "
+                f"sources.photos.source.account_key ({shown}): {exc.strerror}"
+            ) from None
+
+
+def _list_files(service, folder_id: str) -> list[dict]:
+    """Return all files in the Drive folder.
+
+    Raises:
+        PhotosFetchError: If Google says that the list is incomplete.
+    """
+    files: list[dict] = []
+    page_token = None
+    while True:
+        response = (
+            service.files()
+            .list(
+                q=f"'{folder_id}' in parents and trashed = false",
+                fields="nextPageToken, incompleteSearch, files(id, name, modifiedTime, mimeType)",
+                pageToken=page_token,
+                supportsAllDrives=True,
+                includeItemsFromAllDrives=True,
+                pageSize=1000,
+            )
+            .execute()
+        )
+        if response.get("incompleteSearch"):
+            raise PhotosFetchError("Google Drive returned an incomplete list, try again later.")
+        files += response.get("files", [])
+        page_token = response.get("nextPageToken")
+        if not page_token:
+            return files
 
 
 def fetch_gdrive_metadata(config: dict, config_dir: Path) -> list[dict]:
     """Fetch the list of photo files from a Google Drive folder.
+
+    An empty list never replaces a list with photos.
 
     Requires: google-api-python-client, google-auth (installed with krizky-photos)
 
@@ -63,10 +102,14 @@ def fetch_gdrive_metadata(config: dict, config_dir: Path) -> list[dict]:
         file_id, row_number.
 
     Raises:
-        PhotosFetchError: If Google Drive access fails or optional deps are missing.
+        PhotosFetchError: If Google Drive access fails, the list is empty or
+            incomplete, or optional deps are missing.
     """
     try:
+        from google.auth.exceptions import GoogleAuthError
         from googleapiclient.discovery import build as _build
+        from googleapiclient.errors import HttpError
+        from httplib2 import HttpLib2Error
     except ImportError as err:
         raise PhotosFetchError(
             "google-api-python-client and google-auth are required. "
@@ -87,43 +130,28 @@ def fetch_gdrive_metadata(config: dict, config_dir: Path) -> list[dict]:
     except ValueError as exc:
         raise PhotosFetchError(str(exc)) from exc
 
-    service = _build("drive", "v3", credentials=creds)
+    try:
+        files = _list_files(_build("drive", "v3", credentials=creds), folder_id)
+    except (HttpError, GoogleAuthError, HttpLib2Error, OSError) as exc:
+        reason = exc.reason if isinstance(exc, HttpError) else exc
+        raise PhotosFetchError(f"Cannot list photos on Google Drive: {reason}") from exc
 
     results: list[dict] = []
     skipped: list[str] = []
-    page_token = None
-    while True:
-        response = (
-            service.files()
-            .list(
-                q=f"'{folder_id}' in parents and trashed = false",
-                fields="nextPageToken, files(id, name, modifiedTime, mimeType)",
-                pageToken=page_token,
-                supportsAllDrives=True,
-                includeItemsFromAllDrives=True,
-                pageSize=1000,
-            )
-            .execute()
+    for f in files:
+        row_number = _parse_row_number(f["name"])
+        if row_number is None:
+            if f.get("mimeType") != _FOLDER_MIME:
+                skipped.append(f["name"])
+            continue
+        results.append(
+            {
+                "title": f["name"],
+                "last_modified": f["modifiedTime"],
+                "file_id": f["id"],
+                "row_number": row_number,
+            }
         )
-
-        for f in response.get("files", []):
-            row_number = _parse_row_number(f["name"])
-            if row_number is None:
-                if f.get("mimeType") != _FOLDER_MIME:
-                    skipped.append(f["name"])
-                continue
-            results.append(
-                {
-                    "title": f["name"],
-                    "last_modified": f["modifiedTime"],
-                    "file_id": f["id"],
-                    "row_number": row_number,
-                }
-            )
-
-        page_token = response.get("nextPageToken")
-        if not page_token:
-            break
 
     if skipped:
         _log.warning(
@@ -135,6 +163,14 @@ def fetch_gdrive_metadata(config: dict, config_dir: Path) -> list[dict]:
 
     sources_output = (config_dir / config["sources"]["output"]).resolve()
     out_path = sources_output / "photos" / "gdrive_metadata.json"
+    if not results:
+        problem = (
+            "No photos found in the Google Drive folder. Check sources.photos.source.folder_id "
+            "and that the folder is shared with the service account"
+        )
+        if out_path.exists() and out_path.read_text(encoding="utf-8").strip() not in ("", "[]"):
+            raise PhotosFetchError(f"{problem}. The previous list was kept: {out_path}")
+        _log.warning("%s.", problem)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(json.dumps(results, ensure_ascii=False, indent=2), encoding="utf-8")
 
